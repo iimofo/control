@@ -52,7 +52,7 @@ RIGHT_HAND_KEYS = {'i', 'v', 'p', 'o'}
 
 TEST_DURATION = 20.0
 
-# التسلسل الجديد الإجباري (يجب أن يتم إتباعه بالترتيب من 1 إلى 8)
+# التسلسل الإجباري يبدأ الآن بـ "اليمين_امام"
 TEST_SEQUENCE = [
     "اليمين_امام", "اليسار_امام", "اليمين_خلف", "اليسار_خلف",
     "اليمين_يسار_امام", "اليمين_يسار_خلف", "يمين_امام_يسار_خلف", "يسار_امام_يمين_خلف"
@@ -119,6 +119,16 @@ class TestManager:
         
         # 🔊 صوت تنبيه عند بدء الاختبار (نغمة قصيرة)
         threading.Thread(target=lambda: play_beep('start')).start()
+
+        # 💥 التعديل لحل مشكلة التركيز (Focus Fix):
+        self.root.focus_force() 
+        for key, field_data in self.root.info_fields.items():
+            if field_data['type'] == 'entry':
+                # نطلب من التطبيق إلغاء التركيز على حقول الإدخال إذا كانت محددة
+                if self.root.focus_get() == field_data['widget']:
+                    field_data['widget'].tk_focusNext().focus_set()
+        
+        self.root.focus_force() # إعادة التركيز إلى النافذة الرئيسية
 
         self.root.bind('<Key>', self.on_key_press)
 
@@ -293,15 +303,21 @@ class TestManager:
         
         messagebox.showinfo("انتهاء الاختبار", f"انتهى اختبار {current_test}.\nعدد المحاولات الصحيحة: {self.correct_attempts}.\nالتقييم: {final_assessment:.2f}%")
         
-        # 🟢 Logic: Unlock the next test in sequence
+        # 🟢 Logic: Unlock the next test in sequence AND check for Auto-Save
         current_index = self.root.test_sequence.index(current_test)
         next_index = current_index + 1
         
+        # 💥 التعديل الجديد 1: تعطيل زر الاختبار الحالي بعد الانتهاء منه
+        if current_test in self.root.test_buttons:
+            self.root.test_buttons[current_test].config(state=tk.DISABLED, fg="gray")
+
         if next_index < len(self.root.test_sequence):
             next_test_type = self.root.test_sequence[next_index]
             self.root.unlock_next_test(next_test_type)
         elif next_index == len(self.root.test_sequence):
-             messagebox.showinfo("انتهاء جميع الاختبارات", "لقد تم إكمال جميع الاختبارات بنجاح.")
+            # 💥 الحفظ التلقائي عند الانتهاء من آخر اختبار
+            messagebox.showinfo("انتهاء جميع الاختبارات", "لقد تم إكمال جميع الاختبارات بنجاح. سيتم حفظ النتائج تلقائياً.")
+            self.root.display_results()
 
 
 # --- 6. الواجهة الرسومية (GUI Interface) ---
@@ -313,8 +329,9 @@ class Application(tk.Tk):
         self.user_data = user_data_model
         self.test_manager = TestManager(self.user_data, self)
         
-        self.test_sequence = TEST_SEQUENCE # استخدام التسلسل المعرف عالمياً
-        self.test_buttons = {} # لتخزين مراجع الأزرار
+        self.test_sequence = TEST_SEQUENCE 
+        self.test_buttons = {} 
+        self.info_fields = {} 
         
         self._create_widgets()
         self._initialize_test_buttons()
@@ -327,7 +344,6 @@ class Application(tk.Tk):
         info_frame = tk.LabelFrame(self, text="معلومات المستخدم", padx=10, pady=10)
         info_frame.pack(padx=10, pady=10, fill="x")
 
-        self.info_fields = {}
         fields_data = [
             ("الاسم:", "Text1", "entry"), ("العمر:", "Text2", "entry"),
             ("الجنس:", "List1", "list", ["ذكر", "أنثى"]), ("اليد المستخدمة:", "List2", "list", ["يمين", "يسار"]),
@@ -342,12 +358,16 @@ class Application(tk.Tk):
                 var = tk.StringVar()
                 entry = tk.Entry(info_frame, textvariable=var)
                 entry.grid(row=i, column=1, sticky="we", padx=5, pady=2)
-                self.info_fields[key] = var
+                self.info_fields[key] = {'var': var, 'widget': entry, 'type': 'entry'}
             elif type == "list":
                 var = tk.StringVar(value=options[0][0])
                 combo = tk.OptionMenu(info_frame, var, *options[0])
                 combo.grid(row=i, column=1, sticky="we", padx=5, pady=2)
-                self.info_fields[key] = var
+                self.info_fields[key] = {'var': var, 'widget': combo, 'type': 'list'}
+                
+        # سحب التركيز من آخر حقل تم إنشاؤه
+        self.focus_force()
+
 
         # ----------------------------------------------------
         # 2. أزرار بدء الاختبار (مرتبة حسب اليد مرئياً، مع الحفاظ على التسلسل الإجباري)
@@ -357,13 +377,13 @@ class Application(tk.Tk):
         # تعريف الأزرار وتصنيفها حسب اليد للمظهر المرئي
         display_map = {
             # اليد اليمنى (Right Hand) - العمود 1
-            "اليمين_امام": {"text": "1. يمين أمام (R-Fwd)", "hand": "right"},
-            "اليمين_خلف": {"text": "3. يمين خلف (R-Bwd)", "hand": "right"},
+            "اليمين_امام": {"text": "1. يمين أمام (R-Fwd)", "hand": "right"}, 
+            "اليمين_خلف": {"text": "3. يمين خلف (R-Bwd)", "hand": "right"}, 
             "يمين_امام_يسار_خلف": {"text": "7. يمين أمام / يسار خلف (متعاكس)", "hand": "right"},
             
             # اليد اليسرى (Left Hand) - العمود 0
-            "اليسار_امام": {"text": "2. يسار أمام (L-Fwd)", "hand": "left"},
-            "اليسار_خلف": {"text": "4. يسار خلف (L-Bwd)", "hand": "left"},
+            "اليسار_امام": {"text": "2. يسار أمام (L-Fwd)", "hand": "left"}, 
+            "اليسار_خلف": {"text": "4. يسار خلف (L-Bwd)", "hand": "left"}, 
             "يسار_امام_يمين_خلف": {"text": "8. يسار أمام / يمين خلف (متعاكس)", "hand": "left"},
             
             # المشتركة (توزيعها لتوازن الواجهة)
@@ -374,14 +394,16 @@ class Application(tk.Tk):
         # مصفوفة لتتبع الصفوف لكل عمود
         row_tracker = {"left": 0, "right": 0}
 
-        for test_type in self.test_sequence:
+        ordered_display_keys = sorted(display_map.keys(), key=lambda k: (display_map[k]['hand'], display_map[k]['text']))
+        
+        # إعادة إنشاء الأزرار بالتسلسل المرئي
+        for test_type in ordered_display_keys:
             info = display_map.get(test_type)
             if not info: continue
             
             btn_text = info["text"]
             hand = info["hand"]
             
-            # تحديد العمود بناءً على اليد
             col = 0 if hand == "left" else 1
             row = row_tracker[hand]
             row_tracker[hand] += 1
@@ -391,19 +413,20 @@ class Application(tk.Tk):
                             width=40, state=tk.DISABLED, fg="gray")
             
             btn.grid(row=row, column=col, sticky="we", padx=5, pady=5)
-            self.test_buttons[test_type] = btn # حفظ مرجع الزر
+            self.test_buttons[test_type] = btn 
             
         # ----------------------------------------------------
         # 3. أزرار التحكم 
         control_frame = tk.Frame(self)
         control_frame.pack(padx=10, pady=10, fill="x")
         
-        tk.Button(control_frame, text="عرض البيانات (Comand9)", command=self.display_results).pack(side="left", padx=10)
-        tk.Button(control_frame, text="خروج (Comand10)", command=self.destroy).pack(side="right", padx=10)
+        # زر عرض البيانات اليدوي (يبقى احتياطياً)
+        tk.Button(control_frame, text="عرض البيانات (يدوي)", command=self.display_results).pack(side="left", padx=10)
+        tk.Button(control_frame, text="خروج", command=self.destroy).pack(side="right", padx=10)
 
     def _initialize_test_buttons(self):
         # تفعيل الزر الأول فقط في البداية
-        first_test = self.test_sequence[0]
+        first_test = self.test_sequence[0] 
         if first_test in self.test_buttons:
             self.test_buttons[first_test].config(state=tk.NORMAL, fg="black")
 
@@ -413,21 +436,17 @@ class Application(tk.Tk):
             self.test_buttons[next_test_type].config(state=tk.NORMAL, fg="black")
             
     def get_user_info(self):
-        return {k: v.get() for k, v in self.info_fields.items()}
+        # تم تحديث هذه الدالة لقراءة القيم المخزنة في الـ var
+        return {k: v['var'].get() for k, v in self.info_fields.items()}
 
     def display_results(self):
         if not self.user_data.test_data:
             messagebox.showinfo("عرض البيانات", "لا توجد نتائج اختبار بعد لحفظها.")
             return
         
-        # --- التعديل هنا: إنشاء اسم الملف الجديد ---
-        
-        # 1. جلب اسم المستخدم (Text1) واليد المستخدمة (List2)
+        # --- إنشاء اسم الملف ---
         user_info = self.get_user_info()
         name = user_info.get("Text1", "UnknownUser").replace(" ", "_")
-        
-        # 2. تحديد ما إذا كان الاختبار يشمل حركات "أمام" أو "خلف"
-        # بما أن هذا الملف يجمع كل النتائج، سنبحث عن أول اختبار تم إجراؤه
         
         first_test_type = next(iter(self.user_data.test_data), "")
 
@@ -438,22 +457,20 @@ class Application(tk.Tk):
         else:
             direction = "متعدد"
             
-        # 3. بناء اسم الملف النهائي
         date_str = datetime.now().strftime('%Y%m%d_%H%M%S')
         
-        # تنسيق الاسم: [الاسم]_[اليد/الاتجاه]_[التاريخ].xlsx
+        # تنسيق الاسم: [الاسم]_[الاتجاه]_Test_[التاريخ].xlsx
         file_name = f"{name}_{direction}_Test_{date_str}.xlsx"
         
         # ----------------------------------------------
 
         try:
             self._export_to_excel(file_name)
-            messagebox.showinfo("عرض البيانات", f"تم حفظ البيانات في ملف: **{file_name}**")
+            messagebox.showinfo("حفظ البيانات", f"تم حفظ البيانات بنجاح في ملف: **{file_name}**")
         except Exception as e:
              messagebox.showerror("خطأ في التصدير", f"فشل حفظ ملف Excel: {e}")
 
     def _export_to_excel(self, file_name):
-        # (دالة الحفظ تظل كما هي، وتستخدم الآن الـ file_name الجديد)
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "نتائج الاختبارات المجمعة"
